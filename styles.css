@@ -4127,6 +4127,26 @@ a.contracts-side-item:focus-visible {
   width: 15%;
 }
 
+.product-name-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.product-name-copy > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-maintenance {
+  flex: 0 0 auto;
+  color: var(--blue);
+  min-width: 88px;
+  text-transform: none;
+}
+
 .product-create-identifier {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);

@@ -5375,9 +5375,9 @@ function bindUsers(type) {
 
 const productTypes = ["24/7", "Office hours", "Evenings & weekends"];
 const productAllocations = [
-  { id: "p-3", name: "Residents", type: "24/7", zoneCount: 1, administratorCount: 1, activePermits: 1, zoneIds: ["2942_1"] },
-  { id: "p-2", name: "Hospital Group", type: "24/7", zoneCount: 2, administratorCount: 2, activePermits: 2, zoneIds: ["2942_2", "5678_1"] },
-  { id: "p-1", name: "Shopping", type: "24/7", zoneCount: 3, administratorCount: 3, activePermits: 3, zoneIds: ["1234_2", "2942_3", "2942_4"] },
+  { id: "p-3", name: "Residents", type: "24/7", maintenance: false, zoneCount: 1, administratorCount: 1, activePermits: 1, zoneIds: ["2942_1"] },
+  { id: "p-2", name: "Hospital Group", type: "24/7", maintenance: false, zoneCount: 2, administratorCount: 2, activePermits: 2, zoneIds: ["2942_2", "5678_1"] },
+  { id: "p-1", name: "Shopping", type: "24/7", maintenance: false, zoneCount: 3, administratorCount: 3, activePermits: 3, zoneIds: ["1234_2", "2942_3", "2942_4"] },
 ];
 let productCreationDraft = null;
 let recentlyCreatedProductId = null;
@@ -5390,6 +5390,7 @@ function emptyProductDraft() {
   return {
     name: "",
     type: "24/7",
+    maintenance: false,
     description: "",
     supportsSms: false,
     maxPermits: "unlimited",
@@ -5444,7 +5445,12 @@ function contractsSidebarMarkup(active) {
 function productRowMarkup(product) {
   return `
     <tr class="product-row${product.id === recentlyCreatedProductId ? " permit-row-new" : ""}" data-product-id="${escapeHtml(product.id)}">
-      <td title="${escapeHtml(product.name)}">${escapeHtml(product.name)}</td>
+      <td title="${escapeHtml(product.name)}">
+        <span class="product-name-copy">
+          <span>${escapeHtml(product.name)}</span>
+          ${product.maintenance ? '<span class="status-badge status-maintenance">Maintenance</span>' : ""}
+        </span>
+      </td>
       <td>${escapeHtml(product.type)}</td>
       <td>${product.zoneCount}</td>
       <td>${product.administratorCount}</td>
@@ -5558,6 +5564,11 @@ function productGeneralFormMarkup(draft, errors = {}) {
       <label for="product-field-description">Description (optional)</label>
       <textarea id="product-field-description" class="form-control contract-create-description" name="description" placeholder="Description of the product allocation">${escapeHtml(draft.description)}</textarea>
     </div>
+    ${sectionDividerMarkup("PRODUCT PURPOSE", { className: "section-divider--create" })}
+    <label class="product-checkbox-card">
+      <input type="checkbox" name="maintenance"${draft.maintenance ? " checked" : ""} />
+      <span><strong>Maintenance product</strong><small>Use this product for maintenance permits. It can use the same zones as a standard product.</small></span>
+    </label>
     ${sectionDividerMarkup("SMS COMMUNICATION", { className: "section-divider--create" })}
     <label class="product-checkbox-card">
       <input type="checkbox" name="supportsSms"${draft.supportsSms ? " checked" : ""} />
@@ -5791,6 +5802,7 @@ function bindProductGeneral() {
   form.addEventListener("change", (event) => {
     const target = event.target;
     if (target.name === "type") draft.type = target.value;
+    if (target.name === "maintenance") draft.maintenance = target.checked;
     if (target.name === "supportsSms") draft.supportsSms = target.checked;
     if (target.name === "maxPermits") {
       draft.maxPermits = target.value;
@@ -5948,6 +5960,7 @@ function bindProductAdministrators() {
       id: `p-${Date.now()}`,
       name: draft.name,
       type: draft.type,
+      maintenance: draft.maintenance,
       description: draft.description.trim(),
       supportsSms: draft.supportsSms,
       maxPermits: draft.maxPermits === "fixed" ? Number(draft.maxPermitsAmount) : null,
