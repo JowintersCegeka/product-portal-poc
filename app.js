@@ -5,6 +5,9 @@ let recentlyModifiedPermitId = null;
 let recentlyModifiedContractId = null;
 let recentlyCreatedContractId = null;
 let contractCreationDraft = null;
+const contractActiveTabs = new Map();
+const contractPermitAdministratorDrafts = new Map();
+const contractPermitAdministratorErrorMap = new Map();
 const TOAST_DURATION_MS = 3600;
 
 const places = ["Aarhus", "Odense", "Aalborg", "Esbjerg", "Randers", "Kolding", "Horsens", "Vejle", "Roskilde", "Herning", "Silkeborg", "Næstved", "Fredericia", "Viborg", "Køge", "Holstebro", "Slagelse", "Hillerød", "Svendborg", "Skagen", "Helsingør", "Ribe", "Thisted", "Nyborg"];
@@ -215,6 +218,8 @@ const contracts = [
     startDate: "21/10/2026",
     endDate: "",
     status: "Active",
+    facilityIds: ["2942"],
+    permitAdministrators: [],
     details: { ...contractDetailDefaults, history: [...contractDetailDefaults.history] },
   },
   {
@@ -225,6 +230,8 @@ const contracts = [
     startDate: "29/06/2026",
     endDate: "01/01/2027",
     status: "Active",
+    facilityIds: ["1234", "5678"],
+    permitAdministrators: [],
     details: { ...contractDetailDefaults, history: [...contractDetailDefaults.history] },
   },
   {
@@ -235,6 +242,8 @@ const contracts = [
     startDate: "29/06/2025",
     endDate: "01/01/2026",
     status: "Expired",
+    facilityIds: ["9101"],
+    permitAdministrators: [],
     details: { ...contractDetailDefaults, history: [...contractDetailDefaults.history] },
   },
 ];
@@ -786,12 +795,19 @@ const policySearchSources = {
     selectedId: (policy) => policy.externalCompanyId,
     emptySuffix: ".",
   },
+  paymentEntity: {
+    items: () => externalCompanies,
+    selectedId: (policy) => policy.paymentEntityExternalCompanyId,
+    emptySuffix: ".",
+  },
 };
 
 function emptyPolicyDraft() {
   return {
     landlordAccountId: "",
     mainContact: "",
+    paymentResponsibility: "landlord",
+    paymentEntityExternalCompanyId: "",
     locationResponsibility: "landlord",
     inspector: "",
     externalCompanyId: "",
@@ -931,6 +947,7 @@ function policyToggleCard(name, title, checked, options = {}) {
 function policyMappingFormMarkup(policy) {
   const account = findLandlordAccount(policy.landlordAccountId);
   const company = findExternalCompany(policy.externalCompanyId);
+  const paymentEntity = findExternalCompany(policy.paymentEntityExternalCompanyId);
   const contactNames = account ? account.contacts.map((contact) => contact.name) : [];
   const sharing = policy.sharingType;
   const external = policy.locationResponsibility === "external";
@@ -943,10 +960,6 @@ function policyMappingFormMarkup(policy) {
           <section class="contract-policy-card-column">
             <label for="contract-field-mainContact"><strong>Main contact person</strong></label>
             ${policyPersonSelect("mainContact", "Main contact person", contactNames, policy.mainContact)}
-          </section>
-          <section class="contract-policy-card-column">
-            <strong>Payment entity</strong>
-            <p>${escapeHtml(account.paymentEntity?.name || account.name)}</p>
           </section>
         </div>
         ${policyEditButton("data-edit-landlord", `Edit landlord account ${account.name}`)}
@@ -1035,6 +1048,35 @@ function policyMappingFormMarkup(policy) {
         selected: account,
       })}
       ${landlordCard}
+    </div>
+    ${sectionDividerMarkup("PAYMENT ENTITY", { className: "section-divider--create" })}
+    <div class="contract-policy-section">
+      <div class="contract-responsible-options" role="radiogroup" aria-label="Payment entity">
+        <label class="contract-responsible-option">
+          <input type="radio" name="paymentResponsibility" value="landlord"${policy.paymentResponsibility === "landlord" ? " checked" : ""} />
+          <span>Landlord account handles payment</span>
+        </label>
+        <label class="contract-responsible-option">
+          <input type="radio" name="paymentResponsibility" value="external"${policy.paymentResponsibility === "external" ? " checked" : ""} />
+          <span>External party handles payment</span>
+        </label>
+      </div>
+      ${
+        policy.paymentResponsibility === "external"
+          ? `
+            <div class="field-group contract-policy-external">
+              <label for="policy-payment-entity-trigger">Payment entity</label>
+              ${policySearchSelectMarkup("paymentEntity", {
+                label: "Payment entity",
+                placeholder: "Select an external company",
+                searchPlaceholder: "Company name, number",
+                selected: paymentEntity,
+                triggerId: "policy-payment-entity-trigger",
+              })}
+            </div>
+          `
+          : ""
+      }
     </div>
     ${sectionDividerMarkup("LOCATION BOUND RESPONSIBLES", { className: "section-divider--create" })}
     <div class="contract-policy-section">
@@ -1332,6 +1374,7 @@ function contractFromDraft(draft) {
   const cancellation = draft.cancellation;
   const landlord = findLandlordAccount(policy.landlordAccountId);
   const external = policy.locationResponsibility === "external" ? findExternalCompany(policy.externalCompanyId) : null;
+  const paymentEntity = policy.paymentResponsibility === "external" ? findExternalCompany(policy.paymentEntityExternalCompanyId) : null;
   const landlordLabel = landlord ? policyCompanyLabel(landlord) : "";
   const facility = draft.mappedFacilities[0];
   const now = new Date();
@@ -1350,6 +1393,11 @@ function contractFromDraft(draft) {
     startDate: formatDate(start),
     endDate: formatDate(end),
     status: end && end < today ? "Expired" : start > today ? "Scheduled" : "Active",
+    facilities: draft.mappedFacilities.map((item) => ({
+      ...item,
+      zones: item.zones.map((zone) => ({ ...zone })),
+    })),
+    permitAdministrators: [],
     details: {
       ...contractDetailDefaults,
       description: draft.description,
@@ -1366,8 +1414,8 @@ function contractFromDraft(draft) {
       companyPostcode: landlord ? `${landlord.zip} ${landlord.city}` : "",
       companyVat: landlord?.vat || "",
       mainContact: policy.mainContact,
-      paymentResponsibility: landlord?.paymentEntity ? "external" : "landlord",
-      paymentEntity: landlord?.paymentEntity ? policyCompanyLabel(landlord.paymentEntity) : landlordLabel,
+      paymentResponsibility: policy.paymentResponsibility,
+      paymentEntity: paymentEntity ? policyCompanyLabel(paymentEntity) : policy.paymentResponsibility === "external" ? "" : landlordLabel,
       locationResponsible: external ? policyCompanyLabel(external) : landlordLabel,
       facilityAdministrator: external ? policy.externalInspector : policy.inspector,
       recipient: policy.recipientDiffers ? policy.recipientName : landlordLabel,
@@ -1526,11 +1574,17 @@ function landlordGeneralMarkup(editor) {
   return `
     ${sectionDividerMarkup("COMPANY INFORMATION", { className: "section-divider--editor" })}
     ${landlordCompanyFieldsMarkup("landlord", editor.details)}
-    ${sectionDividerMarkup("PAYMENT ENTITY", { className: "section-divider--editor" })}
-    ${policyToggleCard("landlordThirdParty", "Third party payment entity", editor.thirdParty, {
-      description: "Enable this in case the payment entity differs from the landlord account",
-      content: landlordCompanyFieldsMarkup("payment", editor.payment),
-    })}
+    ${
+      editor.accountId
+        ? `
+          ${sectionDividerMarkup("PAYMENT ENTITY", { className: "section-divider--editor" })}
+          ${policyToggleCard("landlordThirdParty", "Third party payment entity", editor.thirdParty, {
+            description: "Enable this in case the payment entity differs from the landlord account",
+            content: landlordCompanyFieldsMarkup("payment", editor.payment),
+          })}
+        `
+        : ""
+    }
   `;
 }
 
@@ -1640,9 +1694,14 @@ function bindPolicyMapping() {
     policy.externalInspector = company?.inspectors[0] || "";
   };
 
+  const selectPaymentEntityCompany = (company) => {
+    policy.paymentEntityExternalCompanyId = company?.id || "";
+  };
+
   const pickerSelectors = {
     landlord: '[data-search-select="landlord"] [data-search-select-trigger]',
     external: '[data-search-select="external"] [data-search-select-trigger]',
+    paymentEntity: '[data-search-select="paymentEntity"] [data-search-select-trigger]',
   };
 
   const updateLandlordTabDot = () => {
@@ -1705,7 +1764,8 @@ function bindPolicyMapping() {
     }
     if (button.matches("[data-search-select-clear]")) {
       if (picker.dataset.searchSelect === "landlord") selectLandlordAccount(null);
-      else selectExternalCompany(null);
+      else if (picker.dataset.searchSelect === "external") selectExternalCompany(null);
+      else selectPaymentEntityCompany(null);
       renderForm(pickerSelectors[picker.dataset.searchSelect]);
       return;
     }
@@ -1719,7 +1779,8 @@ function bindPolicyMapping() {
     if (button.matches("[data-search-select-option]")) {
       const id = button.dataset.searchSelectOption;
       if (picker.dataset.searchSelect === "landlord") selectLandlordAccount(findLandlordAccount(id));
-      else selectExternalCompany(findExternalCompany(id));
+      else if (picker.dataset.searchSelect === "external") selectExternalCompany(findExternalCompany(id));
+      else selectPaymentEntityCompany(findExternalCompany(id));
       renderForm(pickerSelectors[picker.dataset.searchSelect]);
       return;
     }
@@ -2445,8 +2506,195 @@ function contractSectionHeading(title, icon, editSection = "") {
   return detailCardHeading(title, icon, editButton);
 }
 
+function contractFacilities(contract) {
+  if (Array.isArray(contract.facilities)) return contract.facilities;
+  return (contract.facilityIds || [])
+    .map((id) => facilityFixtures.find((facility) => facility.id === id))
+    .filter(Boolean);
+}
+
+function contractProducts(contract) {
+  const zoneIds = new Set(
+    contractFacilities(contract).flatMap((facility) =>
+      facility.zones
+        .filter((zone) => zone.selected !== false && !zone.mappedTo)
+        .map((zone) => zone.id),
+    ),
+  );
+  return productAllocations.filter((product) => product.zoneIds?.some((zoneId) => zoneIds.has(zoneId)));
+}
+
+function emptyContractPermitAdministrator() {
+  return { ...emptyProductAdministrator(), scope: "contract", facilityId: "", productId: "" };
+}
+
+function contractAdministratorScopeField(label, field, value, options, index, errors) {
+  const name = `admin-${index}-${field}`;
+  const error = errors[name];
+  return `
+    <div class="contract-create-field${error ? " has-error" : ""}" data-product-field="${name}">
+      <label for="contract-admin-${name}">${escapeHtml(label)}</label>
+      ${selectControlMarkup(`
+        <select id="contract-admin-${name}" class="form-control select-control" name="${name}" data-admin-index="${index}" data-admin-field="${field}" aria-invalid="${Boolean(error)}"${error ? ` aria-describedby="product-field-${name}-error"` : ""}>
+          <option value="">Select ${escapeHtml(label.toLowerCase())}</option>
+          ${options
+            .map(
+              (option) =>
+                `<option value="${escapeHtml(option.value)}"${option.value === value ? " selected" : ""}>${escapeHtml(option.label)}</option>`,
+            )
+            .join("")}
+        </select>
+      `)}
+      ${productFieldError(name, errors)}
+    </div>
+  `;
+}
+
+function contractAdministratorScopeMarkup(admin, index, errors, facilities, products) {
+  const scopeOptions = [
+    { value: "contract", label: "Contract" },
+    { value: "facility", label: "Parking facility" },
+    { value: "product", label: "Product" },
+  ];
+  const scopeName = `admin-${index}-scope`;
+  const scopeError = errors[scopeName];
+  let targetMarkup = "";
+
+  if (admin.scope === "facility") {
+    if (facilities.length > 1) {
+      targetMarkup = contractAdministratorScopeField(
+        "Parking facility",
+        "facilityId",
+        admin.facilityId,
+        facilities.map((facility) => ({ value: facility.id, label: `${facility.name} – #${facility.number}` })),
+        index,
+        errors,
+      );
+    } else if (facilities.length === 1) {
+      targetMarkup = `<p class="contract-admin-scope-summary">${escapeHtml(facilities[0].name)} – #${escapeHtml(facilities[0].number)}</p>`;
+    }
+  } else if (admin.scope === "product") {
+    if (products.length > 1) {
+      targetMarkup = contractAdministratorScopeField(
+        "Product",
+        "productId",
+        admin.productId,
+        products.map((product) => ({ value: product.id, label: product.name })),
+        index,
+        errors,
+      );
+    } else if (products.length === 1) {
+      targetMarkup = `<p class="contract-admin-scope-summary">${escapeHtml(products[0].name)}</p>`;
+    }
+  }
+
+  return `
+    <div class="contract-admin-scope-fields">
+      <div class="contract-create-field${scopeError ? " has-error" : ""}" data-product-field="${scopeName}">
+        <label for="contract-admin-${scopeName}">Operating level</label>
+        ${selectControlMarkup(`
+          <select id="contract-admin-${scopeName}" class="form-control select-control" name="${scopeName}" data-admin-index="${index}" data-admin-field="scope" aria-invalid="${Boolean(scopeError)}"${scopeError ? ` aria-describedby="product-field-${scopeName}-error"` : ""}>
+            ${scopeOptions
+              .map((option) => {
+                const unavailable =
+                  (option.value === "facility" && facilities.length === 0) ||
+                  (option.value === "product" && products.length === 0);
+                return `<option value="${option.value}"${admin.scope === option.value ? " selected" : ""}${unavailable ? " disabled" : ""}>${option.label}${unavailable ? " (not available)" : ""}</option>`;
+              })
+              .join("")}
+          </select>
+        `)}
+        ${productFieldError(scopeName, errors)}
+      </div>
+      ${targetMarkup}
+    </div>
+  `;
+}
+
+function contractPermitAdministratorCardMarkup(admin, contract) {
+  const initials = `${admin.firstName.charAt(0)}${admin.lastName.charAt(0)}`.toUpperCase();
+  const facility = contractFacilities(contract).find((item) => item.id === admin.facilityId);
+  const product = contractProducts(contract).find((item) => item.id === admin.productId);
+  const scopeLabel =
+    admin.scope === "facility" && facility
+      ? `${facility.name} – #${facility.number}`
+      : admin.scope === "product" && product
+        ? product.name
+        : `Contract – #${contract.number}`;
+  const scopeIcon = admin.scope === "contract" ? "icon-contract-general.svg" : "icon-location.svg";
+  return `
+    <article class="contract-permit-admin-card" aria-label="Permit administrator ${escapeHtml(`${admin.firstName} ${admin.lastName}`)}">
+      <span class="contract-permit-admin-avatar" aria-hidden="true">${escapeHtml(initials)}</span>
+      <span class="contract-permit-admin-copy">
+        <strong>${escapeHtml(`${admin.firstName} ${admin.lastName}`)}</strong>
+        <small>${escapeHtml(admin.email)}</small>
+        <small class="contract-permit-admin-scope"><img src="assets/${scopeIcon}" alt="" />${escapeHtml(scopeLabel)}</small>
+      </span>
+    </article>
+  `;
+}
+
+function contractPermitAdministratorsMarkup(contract) {
+  const administrators = contract.permitAdministrators || [];
+  const draft = contractPermitAdministratorDrafts.get(contract.recordId);
+  const errors = contractPermitAdministratorErrorMap.get(contract.recordId) || {};
+  const facilities = contractFacilities(contract);
+  const products = contractProducts(contract);
+  const scopeMarkup = draft
+    ? contractAdministratorScopeMarkup(draft, 0, errors, facilities, products)
+    : "";
+  const draftCardMarkup = draft
+    ? `
+      <form id="contract-permit-admin-form" class="contract-permit-admin-form" novalidate>
+        ${productAdministratorCardMarkup(draft, 0, errors, false, scopeMarkup)}
+        <div class="contract-permit-admin-form-actions">
+          <button class="outline-button" type="button" data-cancel-contract-admin>Cancel</button>
+          <button class="contract-permit-admin-save" type="submit">Save permit administrator</button>
+        </div>
+      </form>
+    `
+    : "";
+
+  return `
+    <div class="contract-permit-admin-content">
+      ${sectionDividerMarkup("PERMIT ADMINISTRATORS", {
+        className: "section-divider--create",
+        actionMarkup: draft
+          ? ""
+          : '<button class="facility-inline-action" type="button" data-add-contract-admin><img class="circle-plus-icon" src="assets/circle-plus(fa-regular).svg" alt="" />Add Permit Administrator</button>',
+      })}
+      ${
+        administrators.length
+          ? `<div class="contract-permit-admin-grid">${administrators.map((admin) => contractPermitAdministratorCardMarkup(admin, contract)).join("")}</div>`
+          : draft
+            ? ""
+            : `
+              <div class="contract-facility-empty contract-permit-admin-empty">
+                <img class="contract-facility-empty-illustration" src="assets/no-results.svg" alt="" />
+                <span><strong>No permit administrators yet</strong><small>Add a permit administrator to this contract.</small></span>
+              </div>
+            `
+      }
+      ${draftCardMarkup}
+    </div>
+  `;
+}
+
+function contractPermitAdministratorErrors(admin, facilities, products) {
+  const errors = productAdministratorErrors({ administratorSetup: "default", administrators: [admin] });
+  if (admin.scope === "facility" && facilities.length > 1 && !admin.facilityId) {
+    errors["admin-0-facilityId"] = "Select a parking facility";
+  }
+  if (admin.scope === "product" && products.length > 1 && !admin.productId) {
+    errors["admin-0-productId"] = "Select a product";
+  }
+  return errors;
+}
+
 function contractDetailMarkup(contract) {
   const details = contract.details;
+  const activeTab = contractActiveTabs.get(contract.recordId) || "overview";
+  const administratorsActive = activeTab === "permit-administrators";
   const feeTypeLabels = { none: "No fees", linear: "Linear fees", threshold: "Threshold fees" };
   const sharingTypeLabels = {
     none: "No sharing",
@@ -2487,18 +2735,19 @@ function contractDetailMarkup(contract) {
       </button>
     </div>
     <nav class="contract-tabs" aria-label="Contract sections">
-      <button class="contract-tab is-active" type="button" aria-current="page">Overview</button>
+      <button class="contract-tab${administratorsActive ? "" : " is-active"}" type="button" data-contract-tab="overview"${administratorsActive ? "" : ' aria-current="page"'}>Overview</button>
       <button class="contract-tab" type="button" disabled>Facilities <span>${details.facilityCount ?? 6}</span></button>
       <button class="contract-tab" type="button" disabled>Zones <span>${details.zoneCount ?? 20}</span></button>
       <button class="contract-tab" type="button" disabled>Permissions <span>3</span></button>
       <button class="contract-tab" type="button" disabled>Options</button>
       <button class="contract-tab" type="button" disabled>TPools</button>
-      <button class="contract-tab" type="button" disabled>Administrators</button>
+      <button class="contract-tab${administratorsActive ? " is-active" : ""}" type="button" data-contract-tab="permit-administrators"${administratorsActive ? ' aria-current="page"' : ""}>Permit administrators</button>
       <button class="contract-tab" type="button" disabled>Contacts</button>
       <button class="contract-tab" type="button" disabled>Physical permissions</button>
       <button class="contract-tab" type="button" disabled>Ruleset</button>
     </nav>
-    <main class="detail-page contract-detail-page">
+    <main class="detail-page contract-detail-page${administratorsActive ? " contract-administrators-page" : ""}">
+      ${administratorsActive ? contractPermitAdministratorsMarkup(contract) : `
       <div class="detail-grid contract-detail-grid">
         <div class="contract-detail-column">
           <section class="detail-card">
@@ -2574,6 +2823,7 @@ function contractDetailMarkup(contract) {
           </section>
         </div>
       </div>
+      `}
     </main>
     <div id="contract-overlay-host"></div>
     <div class="contract-modal-layer" data-contract-history-modal hidden>
@@ -3249,6 +3499,7 @@ function bindContractsOverview() {
   }
 
   function openContract(row) {
+    contractActiveTabs.set(row.dataset.contractId, "overview");
     window.location.hash = `/contracts/${row.dataset.contractId}`;
   }
 
@@ -4109,6 +4360,111 @@ function refreshContractEditorConditions(form) {
   if (externalPaymentField) externalPaymentField.hidden = value("paymentResponsibility") !== "external";
 }
 
+function clearContractPermitAdministratorError(form, errors, name) {
+  if (!errors[name]) return;
+  delete errors[name];
+  const field = form.querySelector(`[data-product-field="${name}"]`);
+  field?.classList.remove("has-error");
+  field?.querySelector(".contract-create-error")?.remove();
+  const control = field?.querySelector("input, select");
+  control?.setAttribute("aria-invalid", "false");
+  control?.removeAttribute("aria-describedby");
+}
+
+function bindContractPermitAdministrators(contract) {
+  const addButton = document.querySelector("[data-add-contract-admin]");
+  const administrators = (contract.permitAdministrators ||= []);
+
+  addButton?.addEventListener("click", () => {
+    contractPermitAdministratorDrafts.set(contract.recordId, emptyContractPermitAdministrator());
+    contractPermitAdministratorErrorMap.set(contract.recordId, {});
+    render();
+    document.querySelector("#contract-permit-admin-form [name='admin-0-firstName']")?.focus({ preventScroll: true });
+  });
+
+  const form = document.querySelector("#contract-permit-admin-form");
+  const draft = contractPermitAdministratorDrafts.get(contract.recordId);
+  if (!form || !draft) return;
+
+  const facilities = contractFacilities(contract);
+  const products = contractProducts(contract);
+  const errors = contractPermitAdministratorErrorMap.get(contract.recordId) || {};
+
+  form.addEventListener("input", (event) => {
+    const target = event.target;
+    if (!target.dataset.adminField || target.type === "checkbox") return;
+    draft[target.dataset.adminField] = target.value;
+    if (target.value.trim()) clearContractPermitAdministratorError(form, errors, target.name);
+  });
+
+  form.addEventListener("change", (event) => {
+    const target = event.target;
+    const field = target.dataset.adminField;
+    if (!field) return;
+
+    if (field === "canInviteSubadmins") {
+      draft.canInviteSubadmins = target.checked;
+      return;
+    }
+
+    draft[field] = target.value;
+    clearContractPermitAdministratorError(form, errors, target.name);
+
+    if (field === "scope") {
+      draft.facilityId = target.value === "facility" && facilities.length === 1 ? facilities[0].id : "";
+      draft.productId = target.value === "product" && products.length === 1 ? products[0].id : "";
+      delete errors["admin-0-facilityId"];
+      delete errors["admin-0-productId"];
+      contractPermitAdministratorErrorMap.set(contract.recordId, errors);
+      render();
+      document.querySelector(`#contract-permit-admin-form [name="${target.name}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+
+    if (target.value) clearContractPermitAdministratorError(form, errors, target.name);
+  });
+
+  form.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-cancel-contract-admin]")) return;
+    contractPermitAdministratorDrafts.delete(contract.recordId);
+    contractPermitAdministratorErrorMap.delete(contract.recordId);
+    render();
+  });
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const validationErrors = contractPermitAdministratorErrors(draft, facilities, products);
+    contractPermitAdministratorErrorMap.set(contract.recordId, validationErrors);
+    if (Object.keys(validationErrors).length) {
+      render();
+      const invalid = document.querySelector("#contract-permit-admin-form [aria-invalid='true']");
+      invalid?.focus({ preventScroll: true });
+      invalid?.scrollIntoView({ block: "center" });
+      return;
+    }
+
+    administrators.push({
+      ...draft,
+      id: `contract-admin-${Date.now()}`,
+      firstName: draft.firstName.trim(),
+      lastName: draft.lastName.trim(),
+      email: draft.email.trim(),
+    });
+    const changedAt = formatMetadataDate(new Date());
+    contract.details.lastChanged = changedAt;
+    contract.details.version = Number(contract.details.version || 0) + 1;
+    contract.details.history.unshift({
+      type: "Permit administrator added",
+      date: changedAt.replace(" ", ", "),
+      user: "Gert Bangels",
+    });
+    contractPermitAdministratorDrafts.delete(contract.recordId);
+    contractPermitAdministratorErrorMap.delete(contract.recordId);
+    render();
+    showToast("Permit administrator added", `${draft.firstName.trim()} ${draft.lastName.trim()} was added to ${contract.name}.`);
+  });
+}
+
 function bindContractDetail(contract) {
   const overlayHost = document.querySelector("#contract-overlay-host");
   const historyLayer = document.querySelector("[data-contract-history-modal]");
@@ -4122,6 +4478,17 @@ function bindContractDetail(contract) {
   document.querySelector(".contract-back-button").addEventListener("click", () => {
     window.location.hash = "/contracts";
   });
+
+  document.querySelectorAll("[data-contract-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      contractActiveTabs.set(contract.recordId, tab.dataset.contractTab);
+      render();
+    });
+  });
+
+  if (contractActiveTabs.get(contract.recordId) === "permit-administrators") {
+    bindContractPermitAdministrators(contract);
+  }
 
   function closeHistory() {
     historyLayer.hidden = true;
@@ -4297,9 +4664,9 @@ const userTypes = [
     icon: '<path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z" /><path d="m9 12 2 2 4-4" />',
     columns: [
       { label: "Name", value: (user) => user.name, className: "user-name-column" },
-      { label: "E-mail", value: (user) => user.email },
+      { label: "E-mail", value: (user) => user.email, className: "user-email-column" },
       { label: "Telephone", value: (user) => user.phone, className: "user-phone-column" },
-      { label: "Contract", value: (user) => user.contract },
+      { label: "Operating level", value: (user) => user.scopeLabel, className: "user-scope-column" },
       { label: "Permits issued", value: (user) => String(user.permitCount), className: "user-count-column" },
       { label: "Last login", value: (user) => user.lastLogin, className: "user-date-column" },
     ],
@@ -4330,6 +4697,31 @@ function randomDanishPhone() {
   return `+45 ${randomInt(20, 99)} ${randomInt(10, 99)} ${randomInt(10, 99)} ${randomInt(10, 99)}`;
 }
 
+function permitAdministratorScopeLabel(admin) {
+  return {
+    contract: "Contract",
+    facility: "Parking facility",
+    product: "Product",
+  }[admin.scope] || "—";
+}
+
+function randomPermitAdministratorScope(contract) {
+  const facilities = contractFacilities(contract);
+  const products = contractProducts(contract);
+  const scopeOptions = [
+    "contract",
+    ...(facilities.length ? ["facility"] : []),
+    ...(products.length ? ["product"] : []),
+  ];
+  const scope = pick(scopeOptions);
+  const admin = {
+    scope,
+    facilityId: scope === "facility" ? pick(facilities).id : "",
+    productId: scope === "product" ? pick(products).id : "",
+  };
+  return { ...admin, scopeLabel: permitAdministratorScopeLabel(admin) };
+}
+
 function randomUser(type, index) {
   const firstName = pick(userFirstNames);
   const lastName = pick(userLastNames);
@@ -4339,6 +4731,7 @@ function randomUser(type, index) {
   const [street, city] = pick(userStreets);
   const contract = pick(contracts);
   const lastLogin = new Date(Date.now() - randomInt(0, 60) * 86400000);
+  const scopeDetails = type.id === "permit-administrators" ? randomPermitAdministratorScope(contract) : {};
   return {
     id: `${type.id}-${index}`,
     name: `${firstName} ${lastName}`,
@@ -4347,6 +4740,7 @@ function randomUser(type, index) {
     address: `${street} ${randomInt(1, 180)}, ${city}`,
     facility: pick(facilityFixtures).name,
     contract: `${contract.name} – #${contract.number}`,
+    ...scopeDetails,
     company: employer.name,
     permitCount: status === "Invited" ? 0 : randomInt(type.id === "permit-administrators" ? 5 : 0, type.id === "permit-administrators" ? 640 : 4),
     lastLogin: status === "Invited" ? "—" : formatDateObject(lastLogin),
@@ -4360,43 +4754,191 @@ function usersFor(type) {
 }
 
 function selectedUserType() {
-  const match = window.location.hash.match(/^#\/users\/([^/]+)$/);
-  return userTypes.find((type) => type.id === match?.[1]);
+  return userTypes.find((type) => type.id === "permit-administrators");
 }
 
-function userRowMarkup(type, user) {
+function userRowMarkup(type, user, visibleColumns) {
   return `
     <tr class="user-row">
       ${type.columns
+        .filter((column) => visibleColumns.has(column.label))
         .map((column) => {
           const value = column.value(user);
           return `<td${column.className ? ` class="${column.className}"` : ""} title="${escapeHtml(value)}">${escapeHtml(value)}</td>`;
         })
         .join("")}
-      <td class="status-cell">${statusMarkup(user.status)}</td>
+      ${visibleColumns.has("Status") ? `<td class="status-cell">${statusMarkup(user.status)}</td>` : ""}
     </tr>
   `;
 }
 
+const userTableColumnWidths = {
+  Name: 140,
+  "E-mail": 180,
+  Telephone: 120,
+  "Operating level": 130,
+  Address: 220,
+  Facility: 180,
+  Company: 180,
+  Permits: 105,
+  "Permits issued": 105,
+  "Last login": 120,
+  Status: 112,
+};
+
+function userTableColumnsMarkup(type, visibleColumns) {
+  const columns = [...type.columns, { label: "Status", className: "status-column" }];
+  const visible = columns.filter((column) => visibleColumns.has(column.label));
+  return {
+    colgroup: visible.map((column) => `<col${column.className ? ` class="${column.className}"` : ""} />`).join(""),
+    header: visible.map((column) => `<th scope="col">${escapeHtml(column.label)}</th>`).join(""),
+    minWidth: visible.reduce((width, column) => width + (userTableColumnWidths[column.label] || 150), 0),
+  };
+}
+
+function usersPermitAdministratorScopeChoices() {
+  const choices = {
+    contracts: contracts.map((contract) => ({
+      value: contract.recordId,
+      contractId: contract.recordId,
+      label: `${contract.name} – #${contract.number}`,
+    })),
+    facilities: [],
+    products: [],
+  };
+  contracts.forEach((contract) => {
+    contractFacilities(contract).forEach((facility) => {
+      choices.facilities.push({
+        value: `facility-${choices.facilities.length}`,
+        contractId: contract.recordId,
+        facilityId: facility.id,
+        label: `${facility.name} – #${facility.number} · ${contract.name} – #${contract.number}`,
+      });
+    });
+    contractProducts(contract).forEach((product) => {
+      choices.products.push({
+        value: `product-${choices.products.length}`,
+        contractId: contract.recordId,
+        productId: product.id,
+        label: `${product.name} · ${contract.name} – #${contract.number}`,
+      });
+    });
+  });
+  return choices;
+}
+
+function usersPermitAdministratorTargetField(label, field, value, choices, errors) {
+  const name = `admin-0-${field}`;
+  const error = errors[name];
+  return `
+    <div class="contract-create-field${error ? " has-error" : ""}" data-product-field="${name}">
+      <label for="users-admin-${name}">${escapeHtml(label)}</label>
+      ${selectControlMarkup(`
+        <select id="users-admin-${name}" class="form-control select-control" name="${name}" data-admin-field="${field}" aria-invalid="${Boolean(error)}"${error ? ` aria-describedby="product-field-${name}-error"` : ""}>
+          <option value="">Select ${escapeHtml(label.toLowerCase())}</option>
+          ${choices
+            .map((choice) => `<option value="${escapeHtml(choice.value)}"${choice.value === value ? " selected" : ""}>${escapeHtml(choice.label)}</option>`)
+            .join("")}
+        </select>
+      `)}
+      ${productFieldError(name, errors)}
+    </div>
+  `;
+}
+
+function usersPermitAdministratorScopeMarkup(admin, errors, choices) {
+  const scopeOptions = [
+    { value: "contract", label: "Contract", unavailable: choices.contracts.length === 0 },
+    { value: "facility", label: "Parking facility", unavailable: choices.facilities.length === 0 },
+    { value: "product", label: "Product", unavailable: choices.products.length === 0 },
+  ];
+  const scopeName = "admin-0-scope";
+  const scopeError = errors[scopeName];
+  let targetMarkup = "";
+
+  if (admin.scope === "contract") {
+    targetMarkup = usersPermitAdministratorTargetField(
+      "Contract",
+      "contractId",
+      admin.contractId,
+      choices.contracts,
+      errors,
+    );
+  } else if (admin.scope === "facility") {
+    const selected = choices.facilities.find(
+      (choice) => choice.contractId === admin.contractId && choice.facilityId === admin.facilityId,
+    );
+    targetMarkup = usersPermitAdministratorTargetField(
+      "Parking facility",
+      "facilityId",
+      selected?.value || "",
+      choices.facilities,
+      errors,
+    );
+  } else if (admin.scope === "product") {
+    const selected = choices.products.find(
+      (choice) => choice.contractId === admin.contractId && choice.productId === admin.productId,
+    );
+    targetMarkup = usersPermitAdministratorTargetField(
+      "Product",
+      "productId",
+      selected?.value || "",
+      choices.products,
+      errors,
+    );
+  }
+
+  return `
+    <div class="contract-admin-scope-fields">
+      <div class="contract-create-field${scopeError ? " has-error" : ""}" data-product-field="${scopeName}">
+        <label for="users-admin-${scopeName}">Operating level</label>
+        ${selectControlMarkup(`
+          <select id="users-admin-${scopeName}" class="form-control select-control" name="${scopeName}" data-admin-field="scope" aria-invalid="${Boolean(scopeError)}"${scopeError ? ` aria-describedby="product-field-${scopeName}-error"` : ""}>
+            ${scopeOptions
+              .map((option) => `<option value="${option.value}"${admin.scope === option.value ? " selected" : ""}${option.unavailable ? " disabled" : ""}>${option.label}${option.unavailable ? " (not available)" : ""}</option>`)
+              .join("")}
+          </select>
+        `)}
+        ${productFieldError(scopeName, errors)}
+      </div>
+      ${targetMarkup}
+    </div>
+  `;
+}
+
+function usersPermitAdministratorPanelContentMarkup(admin, errors, choices) {
+  return `
+    <div class="contract-permit-admin-form users-permit-admin-panel-content">
+      ${productAdministratorCardMarkup(admin, 0, errors, false, usersPermitAdministratorScopeMarkup(admin, errors, choices))}
+    </div>
+  `;
+}
+
+function usersPermitAdministratorErrors(admin, choices) {
+  const contract = contracts.find((item) => item.recordId === admin.contractId);
+  const errors = productAdministratorErrors({ administratorSetup: "default", administrators: [admin] });
+  if (admin.scope === "contract" && !contract) errors["admin-0-contractId"] = "Select a contract";
+  if (admin.scope === "facility" && !choices.facilities.some(
+    (choice) => choice.contractId === admin.contractId && choice.facilityId === admin.facilityId,
+  )) {
+    errors["admin-0-facilityId"] = "Select a parking facility";
+  }
+  if (admin.scope === "product" && !choices.products.some(
+    (choice) => choice.contractId === admin.contractId && choice.productId === admin.productId,
+  )) {
+    errors["admin-0-productId"] = "Select a product";
+  }
+  return errors;
+}
+
 function usersMarkup(type) {
+  const statuses = [...new Set(userStatuses)];
+  const visibleColumns = new Set([...type.columns.map((column) => column.label), "Status"]);
+  const tableColumns = userTableColumnsMarkup(type, visibleColumns);
+
   return `
     ${headerMarkup()}
     <div class="contracts-workspace users-workspace">
-      <aside class="contracts-sidebar">
-        <nav class="contracts-side-nav" aria-label="User types">
-          ${userTypes
-            .map(
-              (item) => `
-                <a class="contracts-side-item users-side-item${item.id === type.id ? " is-active" : ""}" href="#/users/${item.id}"${item.id === type.id ? ' aria-current="page"' : ""}>
-                  <svg class="contracts-side-icon" viewBox="0 0 24 24" aria-hidden="true">${item.icon}</svg>
-                  <span>${escapeHtml(item.label)}</span>
-                  <span class="users-side-count">${item.total}</span>
-                </a>
-              `,
-            )
-            .join("")}
-        </nav>
-      </aside>
       <main class="contracts-main users-main">
         <section class="permits-card" aria-labelledby="users-title">
           <div class="card-heading">
@@ -4409,49 +4951,118 @@ function usersMarkup(type) {
                   <input id="user-search" type="search" placeholder="Name, e-mail or telephone" autocomplete="off" aria-label="Search ${escapeHtml(type.label.toLowerCase())}" />
                 </span>
               </label>
-              <button class="outline-button table-settings-button" type="button" aria-label="Table settings" disabled>
-                <img src="assets/sliders(regular-fa).svg" alt="" />
-              </button>
-              <button class="add-button" type="button" aria-label="Add ${escapeHtml(type.singular)}" title="Adding ${escapeHtml(type.singular)}s is not available yet" disabled>
+              <div class="users-table-settings">
+                <button class="outline-button table-settings-button" type="button" aria-label="Table settings" aria-expanded="false" aria-controls="user-table-settings">
+                  <img src="assets/sliders(regular-fa).svg" alt="" />
+                </button>
+                <div id="user-table-settings" class="product-dropdown user-settings-dropdown" role="dialog" aria-label="Table settings" hidden>
+                  <div class="user-settings-heading">
+                    <strong>Table settings</strong>
+                    <button class="user-settings-reset" type="button" data-user-settings-reset>Reset</button>
+                  </div>
+                  <fieldset class="user-settings-group">
+                    <legend>Filter</legend>
+                    <div class="user-settings-options">
+                      <strong>Status</strong>
+                      ${statuses
+                        .map(
+                          (status) => `
+                            <label class="user-settings-option">
+                              <input type="checkbox" data-user-status-filter="${escapeHtml(status)}" checked />
+                              <span>${escapeHtml(status)}</span>
+                            </label>
+                          `,
+                        )
+                        .join("")}
+                    </div>
+                  </fieldset>
+                  <fieldset class="user-settings-group">
+                    <legend>Visible columns</legend>
+                    <div class="user-settings-options">
+                      ${[...type.columns.map((column) => column.label), "Status"]
+                        .map(
+                          (label) => `
+                            <label class="user-settings-option">
+                              <input type="checkbox" data-user-column="${escapeHtml(label)}" checked />
+                              <span>${escapeHtml(label)}</span>
+                            </label>
+                          `,
+                        )
+                        .join("")}
+                    </div>
+                  </fieldset>
+                </div>
+              </div>
+              <button class="add-button" type="button" data-add-user-admin aria-label="Add ${escapeHtml(type.singular)}" title="Add ${escapeHtml(type.singular)}">
                 <img src="assets/icon-add.svg" alt="" />
               </button>
             </div>
           </div>
           <div class="table-scroll">
-            <table class="permit-table users-table">
-              <colgroup>
-                ${type.columns.map((column) => `<col${column.className ? ` class="${column.className}"` : ""} />`).join("")}
-                <col class="status-column" />
-              </colgroup>
+            <table class="permit-table users-table" style="min-width:${tableColumns.minWidth}px">
+              <colgroup>${tableColumns.colgroup}</colgroup>
               <thead>
-                <tr>
-                  ${type.columns.map((column) => `<th scope="col">${escapeHtml(column.label)}</th>`).join("")}
-                  <th scope="col">Status</th>
-                </tr>
+                <tr>${tableColumns.header}</tr>
               </thead>
               <tbody></tbody>
             </table>
-            <p class="no-results" hidden>No ${escapeHtml(type.label.toLowerCase())} match your search.</p>
+            <p class="no-results" hidden>No ${escapeHtml(type.label.toLowerCase())} match the selected filters.</p>
             <div class="load-sentinel" aria-hidden="true"></div>
           </div>
         </section>
       </main>
     </div>
+    ${slideOutPanelMarkup("Add Permit Administrator", "", {
+      componentClass: "users-permit-admin-component",
+      formClass: "users-permit-admin-form",
+      formId: "users-permit-admin-form",
+      titleId: "users-permit-admin-title",
+      noValidate: true,
+    })}
   `;
 }
 
 function bindUsers(type) {
   const users = usersFor(type);
+  const table = document.querySelector(".users-table");
   const body = document.querySelector(".users-table tbody");
   const scroller = document.querySelector(".users-main .table-scroll");
   const sentinel = document.querySelector(".users-main .load-sentinel");
   const search = document.querySelector("#user-search");
   const noResults = document.querySelector(".users-main .no-results");
+  const settings = document.querySelector(".users-table-settings");
+  const settingsButton = settings.querySelector(".table-settings-button");
+  const settingsMenu = settings.querySelector(".user-settings-dropdown");
+  const addAdminButton = document.querySelector("[data-add-user-admin]");
+  const adminPanel = document.querySelector(".users-permit-admin-component");
+  const adminPanelContent = adminPanel.querySelector(".slide-panel-content");
+  const adminForm = adminPanel.querySelector("#users-permit-admin-form");
+  const adminScopeChoices = usersPermitAdministratorScopeChoices();
+  let settingsMenuPlaceholder = null;
+  adminPanel.querySelector(".panel-save").textContent = "Add permit administrator";
+  const statusFilters = [...settingsMenu.querySelectorAll("[data-user-status-filter]")];
+  const columnFilters = [...settingsMenu.querySelectorAll("[data-user-column]")];
+  const defaultStatuses = statusFilters.map((filter) => filter.dataset.userStatusFilter);
+  const defaultVisibleColumns = columnFilters.map((filter) => filter.dataset.userColumn);
   const batchSize = 30;
   let query = "";
+  let statuses = new Set(defaultStatuses);
+  let visibleColumns = new Set(defaultVisibleColumns);
+  let filteredUsers = users;
   let rendered = 0;
+  let adminDraft = null;
+  let adminErrors = {};
+
+  const updateSettingsIndicator = () => {
+    const sameValues = (values, defaults) => values.size === defaults.length && defaults.every((value) => values.has(value));
+    const modified = !sameValues(statuses, defaultStatuses) || !sameValues(visibleColumns, defaultVisibleColumns);
+    settingsButton.dataset.settingsModified = String(modified);
+    settingsButton.setAttribute("aria-label", modified ? "Table settings (modified)" : "Table settings");
+  };
+  updateSettingsIndicator();
 
   const matches = (user) => {
+    if (!statuses.has(user.status)) return false;
     if (!query) return true;
     const digits = query.replace(/\D/g, "");
     return (
@@ -4460,23 +5071,97 @@ function bindUsers(type) {
     );
   };
 
-  function renderMore() {
-    let html = "";
-    let added = 0;
-    while (rendered < users.length && added < batchSize) {
-      const user = users[rendered];
-      rendered += 1;
-      if (!matches(user)) continue;
-      html += userRowMarkup(type, user);
-      added += 1;
+  const renderColumns = () => {
+    const markup = userTableColumnsMarkup(type, visibleColumns);
+    table.style.minWidth = `${markup.minWidth}px`;
+    table.querySelector("colgroup").innerHTML = markup.colgroup;
+    table.querySelector("thead tr").innerHTML = markup.header;
+    body.innerHTML = filteredUsers.slice(0, rendered).map((user) => userRowMarkup(type, user, visibleColumns)).join("");
+  };
+
+  const applyFilters = () => {
+    filteredUsers = users.filter(matches);
+    rendered = 0;
+    body.innerHTML = "";
+    renderMore();
+    scroller.scrollTop = 0;
+  };
+
+  const positionSettingsMenu = () => {
+    if (settingsMenu.hidden) return;
+
+    const gutter = 16;
+    const viewportWidth = document.documentElement.clientWidth;
+    const viewportHeight = window.innerHeight;
+    const buttonRect = settingsButton.getBoundingClientRect();
+    const menuWidth = Math.min(340, Math.max(0, viewportWidth - gutter * 2));
+    settingsMenu.style.width = `${menuWidth}px`;
+    settingsMenu.style.maxHeight = `${Math.max(0, Math.min(560, viewportHeight - gutter * 2))}px`;
+
+    const menuRect = settingsMenu.getBoundingClientRect();
+    const maxLeft = Math.max(gutter, viewportWidth - menuWidth - gutter);
+    const left = Math.min(Math.max(buttonRect.right - menuWidth, gutter), maxLeft);
+    let top = buttonRect.bottom + 8;
+    if (top + menuRect.height > viewportHeight - gutter) {
+      const aboveButton = buttonRect.top - menuRect.height - 8;
+      top = aboveButton >= gutter ? aboveButton : viewportHeight - menuRect.height - gutter;
     }
+    const maxTop = Math.max(gutter, viewportHeight - menuRect.height - gutter);
+
+    settingsMenu.style.left = `${left}px`;
+    settingsMenu.style.top = `${Math.min(Math.max(top, gutter), maxTop)}px`;
+  };
+
+  const closeSettingsMenu = (restoreFocus = false) => {
+    settingsMenu.hidden = true;
+    settingsButton.setAttribute("aria-expanded", "false");
+    if (settingsMenuPlaceholder?.parentNode) {
+      settingsMenuPlaceholder.after(settingsMenu);
+      settingsMenuPlaceholder.remove();
+      settingsMenuPlaceholder = null;
+    }
+    if (restoreFocus) settingsButton.focus();
+  };
+
+  const renderAdminPanelContent = (focusSelector) => {
+    const scrollTop = adminPanelContent.scrollTop;
+    adminPanelContent.innerHTML = usersPermitAdministratorPanelContentMarkup(adminDraft, adminErrors, adminScopeChoices);
+    adminPanelContent.scrollTop = scrollTop;
+    if (focusSelector) adminForm.querySelector(focusSelector)?.focus({ preventScroll: true });
+  };
+
+  const openAdminPanel = () => {
+    adminDraft = { ...emptyContractPermitAdministrator(), contractId: "" };
+    adminErrors = {};
+    renderAdminPanelContent();
+    adminPanel.hidden = false;
+    document.body.classList.add("panel-open");
+    requestAnimationFrame(() => {
+      adminPanel.classList.add("is-open");
+      adminForm.querySelector('[name="admin-0-firstName"]')?.focus({ preventScroll: true });
+    });
+  };
+
+  const closeAdminPanel = (restoreFocus = true) => {
+    adminPanel.classList.remove("is-open");
+    adminPanel.hidden = true;
+    document.body.classList.remove("panel-open");
+    adminDraft = null;
+    adminErrors = {};
+    if (restoreFocus) addAdminButton.focus({ preventScroll: true });
+  };
+
+  function renderMore() {
+    const next = filteredUsers.slice(rendered, rendered + batchSize);
+    const html = next.map((user) => userRowMarkup(type, user, visibleColumns)).join("");
+    rendered += next.length;
     body.insertAdjacentHTML("beforeend", html);
-    noResults.hidden = body.children.length > 0;
+    noResults.hidden = filteredUsers.length > 0;
   }
 
   const observer = new IntersectionObserver(
     (entries) => {
-      if (entries.some((entry) => entry.isIntersecting) && rendered < users.length) {
+      if (entries.some((entry) => entry.isIntersecting) && rendered < filteredUsers.length) {
         renderMore();
         requestAnimationFrame(() => {
           observer.unobserve(sentinel);
@@ -4487,12 +5172,200 @@ function bindUsers(type) {
     { root: scroller, rootMargin: "200px" },
   );
 
+  addAdminButton.addEventListener("click", openAdminPanel);
+  adminPanel.querySelector(".panel-close").addEventListener("click", () => closeAdminPanel());
+  adminPanel.querySelector(".panel-cancel").addEventListener("click", () => closeAdminPanel());
+  adminPanel.querySelector(".panel-backdrop").addEventListener("click", () => closeAdminPanel());
+
+  adminPanel.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeAdminPanel();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const focusableElements = [
+      ...adminPanel.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'),
+    ];
+    const firstElement = focusableElements[0];
+    const lastElement = focusableElements[focusableElements.length - 1];
+    if (event.shiftKey && document.activeElement === firstElement) {
+      event.preventDefault();
+      lastElement.focus();
+    } else if (!event.shiftKey && document.activeElement === lastElement) {
+      event.preventDefault();
+      firstElement.focus();
+    }
+  });
+
+  adminForm.addEventListener("input", (event) => {
+    const target = event.target;
+    const field = target.dataset.adminField;
+    if (!field || target.type === "checkbox") return;
+    adminDraft[field] = target.value;
+    if (target.value.trim()) clearContractPermitAdministratorError(adminForm, adminErrors, target.name);
+  });
+
+  adminForm.addEventListener("change", (event) => {
+    const target = event.target;
+    const field = target.dataset.adminField;
+    if (!field) return;
+    if (field === "canInviteSubadmins") {
+      adminDraft.canInviteSubadmins = target.checked;
+      return;
+    }
+
+    if (field === "scope") {
+      adminDraft.scope = target.value;
+      adminDraft.contractId = "";
+      adminDraft.facilityId = "";
+      adminDraft.productId = "";
+      clearContractPermitAdministratorError(adminForm, adminErrors, target.name);
+      delete adminErrors["admin-0-contractId"];
+      delete adminErrors["admin-0-scope"];
+      delete adminErrors["admin-0-facilityId"];
+      delete adminErrors["admin-0-productId"];
+      renderAdminPanelContent(`[name="${target.name}"]`);
+      return;
+    }
+
+    if (field === "facilityId") {
+      const selected = adminScopeChoices.facilities.find((choice) => choice.value === target.value);
+      adminDraft.contractId = selected?.contractId || "";
+      adminDraft.facilityId = selected?.facilityId || "";
+    } else if (field === "productId") {
+      const selected = adminScopeChoices.products.find((choice) => choice.value === target.value);
+      adminDraft.contractId = selected?.contractId || "";
+      adminDraft.productId = selected?.productId || "";
+    } else {
+      adminDraft[field] = target.value;
+    }
+    clearContractPermitAdministratorError(adminForm, adminErrors, target.name);
+  });
+
+  adminForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!adminDraft) return;
+
+    adminErrors = usersPermitAdministratorErrors(adminDraft, adminScopeChoices);
+    if (Object.keys(adminErrors).length) {
+      renderAdminPanelContent();
+      const invalid = adminForm.querySelector('[aria-invalid="true"]');
+      invalid?.focus({ preventScroll: true });
+      invalid?.scrollIntoView({ block: "center" });
+      return;
+    }
+
+    const contract = contracts.find((item) => item.recordId === adminDraft.contractId);
+    if (!contract) return;
+    const adminDetails = { ...adminDraft };
+    delete adminDetails.contractId;
+    const fullName = `${adminDraft.firstName.trim()} ${adminDraft.lastName.trim()}`;
+    const changedAt = formatMetadataDate(new Date());
+    const administrator = {
+      ...adminDetails,
+      id: `contract-admin-${Date.now()}`,
+      firstName: adminDraft.firstName.trim(),
+      lastName: adminDraft.lastName.trim(),
+      email: adminDraft.email.trim(),
+    };
+    contract.permitAdministrators ||= [];
+    contract.permitAdministrators.push(administrator);
+    const details = (contract.details ||= {});
+    details.lastChanged = changedAt;
+    details.version = Number(details.version || 0) + 1;
+    details.history ||= [];
+    details.history.unshift({
+      type: "Permit administrator added",
+      date: changedAt.replace(" ", ", "),
+      user: "Gert Bangels",
+    });
+    users.unshift({
+      id: `permit-admin-${Date.now()}`,
+      name: fullName,
+      email: administrator.email,
+      phone: "—",
+      address: "",
+      facility: "",
+      scopeLabel: permitAdministratorScopeLabel(administrator),
+      contract: `${contract.name} – #${contract.number}`,
+      permitCount: 0,
+      lastLogin: "—",
+      status: "Invited",
+    });
+
+    closeAdminPanel();
+    applyFilters();
+    showToast("Permit administrator added", `${fullName} was added to ${contract.name}.`);
+  });
+
+  settingsButton.addEventListener("click", () => {
+    if (!settingsMenu.hidden) {
+      closeSettingsMenu();
+      return;
+    }
+
+    settingsMenu.hidden = false;
+    settingsButton.setAttribute("aria-expanded", "true");
+    settingsMenuPlaceholder = document.createComment("user-settings-menu");
+    settingsMenu.before(settingsMenuPlaceholder);
+    document.body.append(settingsMenu);
+    positionSettingsMenu();
+    statusFilters[0]?.focus();
+  });
+
+  settingsMenu.addEventListener("change", (event) => {
+    const target = event.target;
+    if (target.matches("[data-user-status-filter]")) {
+      if (target.checked) statuses.add(target.dataset.userStatusFilter);
+      else statuses.delete(target.dataset.userStatusFilter);
+      updateSettingsIndicator();
+      applyFilters();
+      return;
+    }
+    if (target.matches("[data-user-column]")) {
+      if (target.checked) visibleColumns.add(target.dataset.userColumn);
+      else visibleColumns.delete(target.dataset.userColumn);
+      if (!visibleColumns.size) {
+        target.checked = true;
+        visibleColumns.add(target.dataset.userColumn);
+      }
+      updateSettingsIndicator();
+      renderColumns();
+    }
+  });
+
+  settingsMenu.querySelector("[data-user-settings-reset]").addEventListener("click", () => {
+    query = "";
+    search.value = "";
+    statuses = new Set(defaultStatuses);
+    statusFilters.forEach((filter) => {
+      filter.checked = true;
+    });
+    visibleColumns = new Set(defaultVisibleColumns);
+    columnFilters.forEach((filter) => {
+      filter.checked = true;
+    });
+    updateSettingsIndicator();
+    renderColumns();
+    applyFilters();
+  });
+
+  settingsMenu.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    closeSettingsMenu(true);
+  });
+
+  document.addEventListener("click", (event) => {
+    if (settingsMenu.hidden || settings.contains(event.target) || settingsMenu.contains(event.target)) return;
+    closeSettingsMenu();
+  });
+  window.addEventListener("resize", positionSettingsMenu);
+  window.addEventListener("scroll", positionSettingsMenu, true);
+
   search.addEventListener("input", () => {
     query = search.value.trim().toLowerCase();
-    body.innerHTML = "";
-    rendered = 0;
-    renderMore();
-    scroller.scrollTop = 0;
+    applyFilters();
   });
 
   renderMore();
@@ -4502,9 +5375,9 @@ function bindUsers(type) {
 
 const productTypes = ["24/7", "Office hours", "Evenings & weekends"];
 const productAllocations = [
-  { id: "p-3", name: "Residents", type: "24/7", zoneCount: 1, administratorCount: 1, activePermits: 1 },
-  { id: "p-2", name: "Hospital Group", type: "24/7", zoneCount: 2, administratorCount: 2, activePermits: 2 },
-  { id: "p-1", name: "Shopping", type: "24/7", zoneCount: 3, administratorCount: 3, activePermits: 3 },
+  { id: "p-3", name: "Residents", type: "24/7", zoneCount: 1, administratorCount: 1, activePermits: 1, zoneIds: ["2942_1"] },
+  { id: "p-2", name: "Hospital Group", type: "24/7", zoneCount: 2, administratorCount: 2, activePermits: 2, zoneIds: ["2942_2", "5678_1"] },
+  { id: "p-1", name: "Shopping", type: "24/7", zoneCount: 3, administratorCount: 3, activePermits: 3, zoneIds: ["1234_2", "2942_3", "2942_4"] },
 ];
 let productCreationDraft = null;
 let recentlyCreatedProductId = null;
@@ -4760,7 +5633,7 @@ function productMappedZonesMarkup(draft) {
   `;
 }
 
-function productAdministratorCardMarkup(admin, index, errors, removable) {
+function productAdministratorCardMarkup(admin, index, errors, removable, extraMarkup = "") {
   const key = (field) => `admin-${index}-${field}`;
   const field = (label, name, placeholder, type = "text") => `
     <div class="contract-create-field${errors[key(name)] ? " has-error" : ""}" data-product-field="${key(name)}">
@@ -4777,6 +5650,7 @@ function productAdministratorCardMarkup(admin, index, errors, removable) {
         ${field("Last name", "lastName", "E.g. 'Doe'")}
         <div class="product-admin-email">${field("E-mail address", "email", "E.g. 'john.doe@gmail.com'", "email")}</div>
       </div>
+      ${extraMarkup}
       <label class="contract-editor-checkbox">
         <input type="checkbox" data-admin-index="${index}" data-admin-field="canInviteSubadmins"${admin.canInviteSubadmins ? " checked" : ""} />
         <span>Eligible to invite subadmins</span>
@@ -5572,7 +6446,7 @@ function render() {
   if (window.location.hash === "#/users" || window.location.hash.startsWith("#/users/")) {
     const userType = selectedUserType();
     if (!userType) {
-      window.location.hash = `/users/${userTypes[0].id}`;
+      window.location.hash = "/users";
       return;
     }
     app.innerHTML = usersMarkup(userType);

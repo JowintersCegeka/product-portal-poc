@@ -263,38 +263,145 @@ button {
   min-height: 0;
 }
 
-.users-side-item {
-  color: #4a4a4a;
-  text-decoration: none;
-  outline: none;
+.users-table-settings {
+  position: relative;
+  flex: 0 0 auto;
+  z-index: 2;
 }
 
-.users-side-item:hover,
-.users-side-item:focus-visible {
-  background: #F6F9FE;
+.users-table-settings .table-settings-button[aria-expanded="true"] {
+  border-color: var(--green);
+  outline: 2px solid rgba(93, 130, 17, 0.3);
 }
 
-.users-side-count {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
+.users-table-settings .table-settings-button {
+  position: relative;
+}
+
+.users-table-settings .table-settings-button[data-settings-modified="true"]::after {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 8px;
+  height: 8px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: var(--red);
+  content: "";
+  pointer-events: none;
+}
+
+.product-dropdown.user-settings-dropdown {
+  position: fixed;
+  z-index: 20;
+  top: 0;
+  right: auto;
+  left: 16px;
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(70vh, 560px);
+  overflow: auto;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.user-settings-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.user-settings-reset {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.user-settings-group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.user-settings-group + .user-settings-group {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.user-settings-group legend {
+  margin-bottom: 12px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.user-settings-field,
+.user-settings-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.user-settings-options strong {
+  font-weight: 600;
+}
+
+.user-settings-field select {
+  width: 100%;
+  min-width: 0;
+}
+
+.user-settings-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.user-settings-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--green);
 }
 
 .users-table .user-name-column {
-  width: 16%;
+  width: 140px;
+}
+
+.users-table .user-email-column {
+  width: 180px;
 }
 
 .users-table .user-phone-column {
-  width: 13%;
+  width: 120px;
+}
+
+.users-table .user-scope-column {
+  width: 130px;
 }
 
 .users-table .user-count-column {
-  width: 10%;
+  width: 105px;
 }
 
 .users-table .user-date-column {
-  width: 11%;
+  width: 120px;
 }
 
 .users-table .status-column {
@@ -2237,6 +2344,10 @@ button {
   overflow: auto;
 }
 
+.users-main .table-scroll {
+  min-width: 0;
+}
+
 .no-results {
   margin: 0;
   padding: 16px;
@@ -4156,6 +4267,144 @@ a.contracts-side-item:focus-visible {
   .product-create-identifier,
   .product-create-max,
   .product-admin-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.contract-tab[data-contract-tab] {
+  cursor: pointer;
+}
+
+.contract-tab[data-contract-tab]:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.contract-permit-admin-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.contract-permit-admin-content > .section-divider + * {
+  margin-top: -8px;
+}
+
+.contract-permit-admin-empty {
+  min-height: 144px;
+  background: #fff;
+}
+
+.contract-permit-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.contract-permit-admin-card {
+  display: flex;
+  min-width: 0;
+  min-height: 104px;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #fff;
+}
+
+.contract-permit-admin-avatar {
+  display: grid;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border-radius: 50%;
+  background: #222;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.contract-permit-admin-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.contract-permit-admin-copy > strong {
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.contract-permit-admin-copy > small {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.contract-permit-admin-scope {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.contract-permit-admin-scope img {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+}
+
+.contract-permit-admin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.contract-admin-scope-fields {
+  display: grid;
+  max-width: 528px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px 16px;
+}
+
+.contract-admin-scope-summary {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.contract-permit-admin-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.contract-permit-admin-form-actions .outline-button {
+  min-height: 40px;
+}
+
+.contract-permit-admin-save {
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 1px solid var(--text);
+  border-radius: 4px;
+  background: var(--text);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.contract-permit-admin-save:hover {
+  background: #333;
+}
+
+@media (max-width: 680px) {
+  .contract-admin-scope-fields {
     grid-template-columns: 1fr;
   }
 }
